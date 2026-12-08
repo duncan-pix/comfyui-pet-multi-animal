@@ -74,6 +74,39 @@ def _instances(mask_batches, h, w, threshold=0.5):
     return found
 
 
+def _split_merged(boxes, inst, inside=0.7, min_share=0.3, claim=0.3, min_box=0.2):
+    """The double check: Qwen3-VL sometimes draws one box around two animals that lie together
+    (two grey tabbies -> one "cats" box). When one box holds two or more separate, large SAM outlines
+    that no other box claims, the box is replaced by one box per outline. An outline counts for a
+    box when at least `inside` of it lies in the box; it is claimed by another box when its own box
+    overlaps that box by IoU >= `claim`; outlines smaller than `min_share` of the biggest one in the
+    box (a toy, a reflection, a piece) are ignored, and so is every outline whose own box is smaller
+    than `min_box` of the biggest Qwen box: a split is only for two big animals lying together."""
+    ibox = [_mask_box(m) for m in inst]
+    area = [m.sum().item() for m in inst]
+    biggest = max(((b[2] - b[0]) * (b[3] - b[1]) for b in boxes), default=0)
+    out = []
+    for b in boxes:
+        x0, y0, x1, y1 = (int(v) for v in b[:4])
+        inner = []
+        for n, m in enumerate(inst):
+            if m[max(0, y0):y1 + 1, max(0, x0):x1 + 1].sum().item() < inside * area[n]:
+                continue
+            if any(k is not b and _iou(ibox[n], k) >= claim and _iou(ibox[n], k) > _iou(ibox[n], b) for k in boxes):
+                continue
+            inner.append(n)
+        if len(inner) >= 2:
+            big = max(area[n] for n in inner)
+            parts = [n for n in inner if area[n] >= min_share * big
+                     and (ibox[n][2] - ibox[n][0]) * (ibox[n][3] - ibox[n][1]) >= min_box * biggest]
+            if len(parts) >= 2:
+                print("[PetSplitAnimalsMasks] one box held %d animals (SAM): split" % len(parts))
+                out += [(*ibox[n], b[4]) for n in parts]
+                continue
+        out.append(b)
+    return out
+
+
 class PetSplitAnimalsMasks:
     """Pet Split Animals, plus the SAM 3 masks of this animal and of the other animals for every crop.
     Connect one or more SAM3_Detect outputs (individual_masks on, run on the whole photo with text
@@ -113,6 +146,12 @@ class PetSplitAnimalsMasks:
         for b in found:
             if all(_iou(b, k) < 0.6 for k in dedup):  # the model sometimes lists one animal twice
                 dedup.append(b)
+        inst = _instances([sam_masks, sam_masks_2, sam_masks_3], h, w)
+        if inst:  # double check with SAM: one box around two animals becomes two boxes
+            found, dedup = sorted(_split_merged(dedup, inst), key=lambda b: (b[2] - b[0]) * (b[3] - b[1]), reverse=True), []
+            for b in found:
+                if all(_iou(b, k) < 0.6 for k in dedup):
+                    dedup.append(b)
         kept = list(dedup)
         if kept:
             largest = (kept[0][2] - kept[0][0]) * (kept[0][3] - kept[0][1])
@@ -122,7 +161,6 @@ class PetSplitAnimalsMasks:
         kept = kept[:max_animals]
 
         # match every detected animal (kept or not) to one SAM instance, best overlap first
-        inst = _instances([sam_masks, sam_masks_2, sam_masks_3], h, w)
         ibox = [_mask_box(m) for m in inst]
         pairs = sorted(((_iou(b, ib), i, n) for i, b in enumerate(dedup) for n, ib in enumerate(ibox)),
                        reverse=True)

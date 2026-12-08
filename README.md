@@ -5,7 +5,7 @@ They work alongside the existing Pet nodes (`comfyui-pet-portrait-v2`) and repla
 
 | Node | What it does |
 |---|---|
-| **Pet Split Animals (+ masks)** (`PetSplitAnimalsMasks`) | Same split as `PetSplitAnimals` (one crop per animal from Qwen3-VL `bbox_2d` boxes), plus for every crop the SAM 3 outline of this animal (`own`) and of the other animals (`others`). Skips animals marked `"head_visible": false`. |
+| **Pet Split Animals (+ masks)** (`PetSplitAnimalsMasks`) | Same split as `PetSplitAnimals` (one crop per animal from Qwen3-VL `bbox_2d` boxes), plus for every crop the SAM 3 outline of this animal (`own`) and of the other animals (`others`). Skips animals marked `"head_visible": false`. Double check with SAM: when Qwen draws one box around two big animals lying together, the box is split into one box per SAM outline (small outlines such as toys, reflections or pieces never cause a split). |
 | **Pet Remove Other Animals** (`PetRemoveOtherAnimals`) | Removes the other animals from this crop's background-removal mask. Their outlines are grown a few pixels (never into this animal's own outline) and leftover strands and small islands are dropped. With no other animals the mask passes through unchanged. |
 | **Pet Group Aspect (5:4 groups)** (`PetGroupAspect`) | Gives every group portrait (two or more animals) exactly the same shape, 5:4 by default (2100 x 1680 for a 1680-high portrait); a single-animal portrait passes through unchanged. Too wide: plain background is trimmed at the sides (if an animal reaches the sides, background is added on top and the picture is scaled to the height instead). Too narrow: background is added on both sides. Put it just before the final Save Image, with `animals` from Pet Split Animals. |
 
