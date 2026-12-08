@@ -251,6 +251,57 @@ class PetRemoveOtherAnimals:
         return (out * keep.float(),)
 
 
-NODE_CLASS_MAPPINGS = {"PetSplitAnimalsMasks": PetSplitAnimalsMasks, "PetRemoveOtherAnimals": PetRemoveOtherAnimals}
-NODE_DISPLAY_NAME_MAPPINGS = {"PetSplitAnimalsMasks": "Pet Split Animals (+ masks)",
-                              "PetRemoveOtherAnimals": "Pet Remove Other Animals"}
+class PetGroupAspect:
+    """Gives every group portrait (two or more animals) exactly the same shape, 5:4 by default; a
+    single-animal portrait passes through unchanged. Put it just before the final Save Image. A group
+    that is too wide loses a few columns of plain background at the sides (or, if an animal reaches
+    the sides, gets more background on top); one that is too narrow gets more background on both
+    sides. The background colour is taken from the top corners, so it matches the flat backdrop."""
+
+    INPUT_IS_LIST = True
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {
+            "image": ("IMAGE",),
+            "animals": ("IMAGE", {"tooltip": "The animals output of Pet Split Animals: its count tells a group from a single portrait."}),
+            "aspect": ("FLOAT", {"default": 1.25, "min": 0.5, "max": 3.0, "step": 0.01,
+                                 "tooltip": "Group shape as width / height: 1.25 = 5:4 landscape."}),
+        }}
+
+    RETURN_TYPES = ("IMAGE",)
+    OUTPUT_IS_LIST = (True,)
+    FUNCTION = "fix"
+    CATEGORY = "pet_portrait"
+
+    def fix(self, image, animals, aspect):
+        aspect = aspect[0]
+        if len(animals) < 2:
+            return (list(image),)
+        return ([group_aspect(img, aspect) for img in image],)
+
+
+def group_aspect(img, aspect, tol=0.06):
+    """img: BxHxWxC. Returns it at the same height with width exactly round(height * aspect)
+    (2100 x 1680 for a 1680-high portrait at 5:4)."""
+    h, w = img.shape[1:3]
+    c = img.shape[3]
+    corners = torch.cat([img[:, :16, :16].reshape(-1, c), img[:, :16, -16:].reshape(-1, c)])
+    bg = corners.median(0).values.to(img)
+    tw = int(round(h * aspect))
+    if tw == w:
+        return img
+    if tw < w:
+        x0 = (w - tw) // 2
+        cut = torch.cat([img[:, :, :x0], img[:, :, x0 + tw:]], 2)
+        if (cut - bg).abs().amax(-1).max() <= tol:  # only plain background at the sides: trim it
+            return img[:, :, x0:x0 + tw].clone()
+        # an animal reaches the sides: add background on top to get the shape, then scale to the height
+        th = int(round(w / aspect))
+        big = torch.cat([bg.expand(img.shape[0], th - h, w, c), img], 1)
+        return F.interpolate(big.movedim(-1, 1), size=(h, tw), mode="bicubic", antialias=True,
+                             align_corners=False).movedim(1, -1).clamp(0, 1)
+    left = (tw - w) // 2
+    out = bg.expand(img.shape[0], h, tw, c).clone()
+    out[:, :, left:left + w] = img
+    return out
