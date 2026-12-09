@@ -305,6 +305,11 @@ class PetGroupAspect:
             "animals": ("IMAGE", {"tooltip": "The animals output of Pet Split Animals: its count tells a group from a single portrait."}),
             "aspect": ("FLOAT", {"default": 1.25, "min": 0.5, "max": 3.0, "step": 0.01,
                                  "tooltip": "Group shape as width / height: 1.25 = 5:4 landscape."}),
+        }, "optional": {
+            "single_shift": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 0.2, "step": 0.01,
+                                       "tooltip": "Single-animal portraits only: move the animal down by this share of "
+                                                  "the height (plain background added on top, the bust runs further "
+                                                  "past the bottom edge). Same size, no rescaling."}),
         }}
 
     RETURN_TYPES = ("IMAGE",)
@@ -312,11 +317,23 @@ class PetGroupAspect:
     FUNCTION = "fix"
     CATEGORY = "pet_portrait"
 
-    def fix(self, image, animals, aspect):
+    def fix(self, image, animals, aspect, single_shift=None):
         aspect = aspect[0]
+        shift = single_shift[0] if single_shift else 0.0
         if len(animals) < 2:
-            return (list(image),)
+            return ([shift_down(img, shift) for img in image] if shift > 0 else list(image),)
         return ([group_aspect(img, aspect) for img in image],)
+
+
+def shift_down(img, share):
+    """Move the picture down by share of its height: background rows on top, bottom rows dropped."""
+    h, c = img.shape[1], img.shape[3]
+    dy = int(round(h * share))
+    if dy <= 0:
+        return img
+    corners = torch.cat([img[:, :16, :16].reshape(-1, c), img[:, :16, -16:].reshape(-1, c)])
+    bg = corners.median(0).values.to(img)
+    return torch.cat([bg.expand(img.shape[0], dy, img.shape[2], c), img[:, :h - dy]], 1)
 
 
 def group_aspect(img, aspect, tol=0.06):
