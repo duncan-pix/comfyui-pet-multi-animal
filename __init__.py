@@ -362,8 +362,61 @@ def group_aspect(img, aspect, tol=0.06):
     return out
 
 
+class PetRevertAccessories:
+    """After the "restore lost details" paste (PetFeatureUncrop): where Qwen3-VL finds something the
+    animal wears (glasses, hat, bow...), put the painting from before the paste back, so the paste
+    cannot copy accessories from the photo into the portrait. The SDXL strength mask is cleared there
+    too, so the painting pass treats that area like the rest of the fur."""
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {
+            "image": ("IMAGE", {"tooltip": "Portrait after the paste (PetFeatureUncrop image)."}),
+            "original": ("IMAGE", {"tooltip": "The same portrait before the paste."}),
+            "mask": ("MASK", {"tooltip": "PetFeatureUncrop mask (where the paste changed the portrait)."}),
+            "boxes": ("STRING", {"forceInput": True,
+                                 "tooltip": 'Qwen3-VL "bbox_2d" (0-1000) of the accessories on the portrait; [] = none.'}),
+            "grow": ("FLOAT", {"default": 0.15, "min": 0.0, "max": 1.0, "step": 0.01,
+                               "tooltip": "Each box is enlarged by this share of its size."}),
+            "feather": ("INT", {"default": 8, "min": 0, "max": 64, "tooltip": "Soft edge in pixels."}),
+            "max_box": ("FLOAT", {"default": 0.35, "min": 0.01, "max": 1.0, "step": 0.01,
+                                  "tooltip": "Safety: boxes larger than this share of the image are ignored "
+                                             "(a box around a whole animal would undo every restored detail)."}),
+        }}
+
+    RETURN_TYPES = ("IMAGE", "MASK")
+    RETURN_NAMES = ("image", "mask")
+    FUNCTION = "revert"
+    CATEGORY = "pet_portrait/multi_animal"
+
+    def revert(self, image, original, mask, boxes, grow, feather, max_box):
+        h, w = image.shape[1], image.shape[2]
+        m = revert_mask(boxes, w, h, grow, feather, max_box).to(image)
+        if original.shape[1:3] != image.shape[1:3] or float(m.max()) == 0:
+            return (image, mask)
+        out = image * (1 - m[None, :, :, None]) + original.to(image) * m[None, :, :, None]
+        mk = mask if mask.shape[-2:] == m.shape else F.interpolate(mask[:, None].float(), size=(h, w), mode="bilinear")[:, 0]
+        return (out, (mk * (1 - m)).to(mask))
+
+
+def revert_mask(boxes, w, h, grow, feather, max_box):
+    m = torch.zeros(h, w)
+    for x0, y0, x1, y1, _ in _parse(boxes or "", w, h):
+        if (x1 - x0) * (y1 - y0) > max_box * w * h:
+            continue
+        gx, gy = (x1 - x0) * grow / 2, (y1 - y0) * grow / 2
+        a, b = int(max(0, x0 - gx)), int(max(0, y0 - gy))
+        c, d = int(min(w, x1 + gx + 1)), int(min(h, y1 + gy + 1))
+        m[b:d, a:c] = 1
+    if feather > 0 and float(m.max()) > 0:
+        k = 2 * feather + 1
+        m = F.avg_pool2d(m[None, None], k, 1, feather)[0, 0]
+        m = F.avg_pool2d(m[None, None], k, 1, feather)[0, 0]
+    return m.clamp(0, 1)
+
+
 NODE_CLASS_MAPPINGS = {"PetSplitAnimalsMasks": PetSplitAnimalsMasks, "PetRemoveOtherAnimals": PetRemoveOtherAnimals,
-                       "PetGroupAspect": PetGroupAspect}
+                       "PetGroupAspect": PetGroupAspect, "PetRevertAccessories": PetRevertAccessories}
 NODE_DISPLAY_NAME_MAPPINGS = {"PetSplitAnimalsMasks": "Pet Split Animals (+ masks)",
                               "PetRemoveOtherAnimals": "Pet Remove Other Animals",
-                              "PetGroupAspect": "Pet Group Aspect (5:4 groups)"}
+                              "PetGroupAspect": "Pet Group Aspect (5:4 groups)",
+                              "PetRevertAccessories": "Pet Revert Accessories (no pasted glasses/hats)"}
