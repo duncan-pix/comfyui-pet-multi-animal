@@ -343,3 +343,10 @@ def group_aspect(img, aspect, tol=0.06):
     out = bg.expand(img.shape[0], h, tw, c).clone()
     out[:, :, left:left + w] = img
     return out
+
+
+NODE_CLASS_MAPPINGS = {"PetSplitAnimalsMasks": PetSplitAnimalsMasks, "PetRemoveOtherAnimals": PetRemoveOtherAnimals,
+                       "PetGroupAspect": PetGroupAspect}
+NODE_DISPLAY_NAME_MAPPINGS = {"PetSplitAnimalsMasks": "Pet Split Animals (+ masks)",
+                              "PetRemoveOtherAnimals": "Pet Remove Other Animals",
+                              "PetGroupAspect": "Pet Group Aspect (5:4 groups)"}
