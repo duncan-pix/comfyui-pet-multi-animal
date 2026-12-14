@@ -310,6 +310,12 @@ class PetGroupAspect:
                                        "tooltip": "Single-animal portraits only: move the animal down by this share of "
                                                   "the height (plain background added on top, the bust runs further "
                                                   "past the bottom edge). Same size, no rescaling."}),
+            "head_box": ("STRING", {"forceInput": True,
+                                    "tooltip": 'Optional Qwen3-VL "bbox_2d" (0-1000) on this image of the lowest part '
+                                               "of the face, e.g. the nose-and-mouth box. The shift is reduced so it "
+                                               "stays at least min_below above the bottom edge (long faces such as horses)."}),
+            "min_below": ("FLOAT", {"default": 0.12, "min": 0.0, "max": 0.5, "step": 0.01,
+                                    "tooltip": "With head_box: free height kept below that box, as a share of the height."}),
         }}
 
     RETURN_TYPES = ("IMAGE",)
@@ -317,12 +323,30 @@ class PetGroupAspect:
     FUNCTION = "fix"
     CATEGORY = "pet_portrait"
 
-    def fix(self, image, animals, aspect, single_shift=None):
+    def fix(self, image, animals, aspect, single_shift=None, head_box=None, min_below=None):
         aspect = aspect[0]
         shift = single_shift[0] if single_shift else 0.0
         if len(animals) < 2:
+            if shift > 0 and head_box:
+                shift = safe_shift(shift, head_box[0], min_below[0] if min_below else 0.12)
             return ([shift_down(img, shift) for img in image] if shift > 0 else list(image),)
         return ([group_aspect(img, aspect) for img in image],)
+
+
+def safe_shift(shift, head_text, min_below=0.12):
+    """Largest shift <= shift that keeps the bottom of the face box (Qwen "bbox_2d", 0-1000, e.g. nose
+    and mouth) at least min_below of the height above the bottom edge. No usable box: the shift is
+    kept as is. A cat or dog (mouth at about 0.6-0.72) keeps 0.15; a horse (mouth at 0.86) gets ~0.02."""
+    m = re.search(r'"bbox_2d"\s*:\s*\[\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*\]', head_text or "")
+    if not m:
+        return shift
+    bottom = float(m.group(4)) / 1000
+    if not 0.2 < bottom <= 1.0:
+        return shift
+    room = max(0.0, 1.0 - min_below - bottom)
+    if room < shift:
+        print("[PetGroupAspect] long face: single shift %.2f -> %.2f" % (shift, room))
+    return min(shift, room)
 
 
 def shift_down(img, share):
