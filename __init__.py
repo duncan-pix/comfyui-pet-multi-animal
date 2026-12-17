@@ -455,14 +455,18 @@ class PetNameText:
             "name_2": ("STRING", {"default": "", "tooltip": "Second pet's name (optional): written as 'name_1 & name_2'."}),
             "font": (_font_choices(), {"tooltip": "Put .ttf/.otf files in this package's fonts/ folder to add fonts."}),
             "colour": ("STRING", {"default": "auto",
-                                  "tooltip": "'auto' = a deep shade of the background colour, or a hex colour like #3A3A3A."}),
+                                  "tooltip": "'auto' = a dark shade of the background colour, or a hex colour like #3A3A3A."}),
             "center_y": ("FLOAT", {"default": 0.13, "min": 0.0, "max": 1.0, "step": 0.005,
-                                   "tooltip": "Height of the text centre, as a share of the image height. "
-                                              "Animals start at 0.20 or lower, so keep it below about 0.14."}),
+                                   "tooltip": "Height of the text centre on group portraits (2+ pets), as a share of the image height. "
+                                              "Pets start at 0.20 or lower, so keep it below about 0.14."}),
             "max_size": ("FLOAT", {"default": 0.085, "min": 0.01, "max": 0.3, "step": 0.005,
                                    "tooltip": "Largest font size, as a share of the image height (short names)."}),
             "max_width": ("FLOAT", {"default": 0.8, "min": 0.1, "max": 1.0, "step": 0.01,
                                     "tooltip": "The text never gets wider than this share of the image width."}),
+        }, "optional": {
+            "solo_center_y": ("FLOAT", {"default": 0.13, "min": 0.0, "max": 1.0, "step": 0.005,
+                                        "tooltip": "Height of the text centre on single-pet portraits. "
+                                                   "Pets start at 0.20 or lower, so keep it below about 0.14."}),
         }}
 
     RETURN_TYPES = ("IMAGE", "STRING")
@@ -470,7 +474,7 @@ class PetNameText:
     FUNCTION = "write"
     CATEGORY = "pet_portrait/multi_animal"
 
-    def write(self, image, name_1, name_2, font, colour, center_y, max_size, max_width):
+    def write(self, image, name_1, name_2, font, colour, center_y, max_size, max_width, solo_center_y=None):
         from PIL import Image
         text = format_names(name_1, name_2)
         if not text:
@@ -478,7 +482,7 @@ class PetNameText:
         out = []
         for frame in image:
             pil = Image.fromarray((frame.cpu().numpy().clip(0, 1) * 255).round().astype(np.uint8))
-            pil = draw_names(pil, text, font, colour, center_y, max_size, max_width)
+            pil = draw_names(pil, text, font, colour, center_y, max_size, max_width, solo_center_y=solo_center_y)
             out.append(torch.from_numpy(np.asarray(pil).astype(np.float32) / 255.0))
         return (torch.stack(out).to(image.device), text)
 
