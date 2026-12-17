@@ -12,11 +12,15 @@ outline; thin strands and small islands that are left over are dropped.
 Tested locally on 7 multi-pet and 4 single-pet photos (Dec 2026): one face per cutout on every
 multi-pet photo, single-pet cutouts unchanged."""
 import json
+import os
 import re
 from collections import deque
 
+import numpy as np
 import torch
 import torch.nn.functional as F
+
+from .pet_names import DEFAULT_FONT, _font_choices, draw_names, format_names
 
 _BOX = re.compile(r'"bbox_2d"\s*:\s*\[([^\]]*)\]')
 _HEAD = re.compile(r'"head_visible"\s*:\s*(true|false)', re.I)
@@ -438,9 +442,52 @@ def revert_mask(boxes, w, h, grow, feather, max_box):
     return m.clamp(0, 1)
 
 
+
+class PetNameText:
+    """Writes the pet names in the empty space above the animals: one name, or "Name & Name" for two.
+    Always in the same place; a long name is drawn smaller instead of moving. Fill the names in by hand
+    to test, or override name_1 / name_2 through the API (e.g. from an order form)."""
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {
+            "image": ("IMAGE", {"tooltip": "The finished portrait."}),
+            "name_1": ("STRING", {"default": "", "tooltip": "First pet's name. Leave both empty for no text."}),
+            "name_2": ("STRING", {"default": "", "tooltip": "Second pet's name (optional): written as 'name_1 & name_2'."}),
+            "font": (_font_choices(), {"tooltip": "Put .ttf/.otf files in this package's fonts/ folder to add fonts."}),
+            "colour": ("STRING", {"default": "auto",
+                                  "tooltip": "'auto' = a deep shade of the background colour, or a hex colour like #3A3A3A."}),
+            "center_y": ("FLOAT", {"default": 0.13, "min": 0.0, "max": 1.0, "step": 0.005,
+                                   "tooltip": "Height of the text centre, as a share of the image height. "
+                                              "Animals start at 0.20 or lower, so keep it below about 0.14."}),
+            "max_size": ("FLOAT", {"default": 0.085, "min": 0.01, "max": 0.3, "step": 0.005,
+                                   "tooltip": "Largest font size, as a share of the image height (short names)."}),
+            "max_width": ("FLOAT", {"default": 0.8, "min": 0.1, "max": 1.0, "step": 0.01,
+                                    "tooltip": "The text never gets wider than this share of the image width."}),
+        }}
+
+    RETURN_TYPES = ("IMAGE", "STRING")
+    RETURN_NAMES = ("image", "text")
+    FUNCTION = "write"
+    CATEGORY = "pet_portrait/multi_animal"
+
+    def write(self, image, name_1, name_2, font, colour, center_y, max_size, max_width):
+        from PIL import Image
+        text = format_names(name_1, name_2)
+        if not text:
+            return (image, "")
+        out = []
+        for frame in image:
+            pil = Image.fromarray((frame.cpu().numpy().clip(0, 1) * 255).round().astype(np.uint8))
+            pil = draw_names(pil, text, font, colour, center_y, max_size, max_width)
+            out.append(torch.from_numpy(np.asarray(pil).astype(np.float32) / 255.0))
+        return (torch.stack(out).to(image.device), text)
+
+
 NODE_CLASS_MAPPINGS = {"PetSplitAnimalsMasks": PetSplitAnimalsMasks, "PetRemoveOtherAnimals": PetRemoveOtherAnimals,
-                       "PetGroupAspect": PetGroupAspect, "PetRevertAccessories": PetRevertAccessories}
+                       "PetGroupAspect": PetGroupAspect, "PetRevertAccessories": PetRevertAccessories,
+                       "PetNameText": PetNameText}
 NODE_DISPLAY_NAME_MAPPINGS = {"PetSplitAnimalsMasks": "Pet Split Animals (+ masks)",
                               "PetRemoveOtherAnimals": "Pet Remove Other Animals",
                               "PetGroupAspect": "Pet Group Aspect (5:4 groups)",
-                              "PetRevertAccessories": "Pet Revert Accessories (no pasted glasses/hats)"}
+                              "PetRevertAccessories": "Pet Revert Accessories (no pasted glasses/hats)",
+                              "PetNameText": "Pet Name Text (names above the pets)"}
